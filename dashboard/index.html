@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>Launch Radar</title>
+  <link rel="stylesheet" href="app.css">
+  <script defer src="../data.js"></script>
+  <script defer src="app.js"></script>
+</head>
+<body>
+  <a class="skip" href="#content">Skip to content</a>
+  <header class="masthead">
+    <div class="shell mast-inner">
+      <a class="brand" href="#/" aria-label="Launch Radar home"><span class="mark" aria-hidden="true"></span> Launch Radar</a>
+      <nav aria-label="Main navigation">
+        <a href="#/" data-nav="board">Rankings</a>
+        <a href="#/board?watch=1" data-nav="watch">Watchlist</a>
+        <a href="#/live" data-nav="live">Live tokens</a>
+        <a href="#/method" data-nav="method">Model</a>
+      </nav>
+      <span class="snapshot" id="snapshot"></span>
+    </div>
+  </header>
+  <main id="content" class="shell" tabindex="-1">
+    <section id="board" hidden>
+      <div class="hero">
+        <div class="hero-copy">
+          <p class="eyebrow" id="scope"></p>
+          <h1 id="board-title"></h1>
+          <p id="board-description" class="lede"></p>
+          <dl id="summary" class="summary"></dl>
+        </div>
+        <section class="leaders" aria-labelledby="leaders-title">
+          <h2 id="leaders-title">Highest implied values</h2>
+          <div id="leaders"></div>
+        </section>
+      </div>
+      <section class="board-panel" aria-labelledby="ranking-title">
+        <div class="panel-head">
+          <div><h2 id="ranking-title">Protocol rankings</h2><p id="result-count" role="status"></p></div>
+          <label class="toggle"><input type="checkbox" id="watch"> Watchlist only</label>
+        </div>
+        <div class="filters">
+          <label class="search">Search <input id="search" type="search" placeholder="Protocol, category or chain"></label>
+          <label>Category family <select id="family"><option value="">All families</option></select></label>
+          <label>Chain <select id="chain"><option value="">All chains</option></select></label>
+        </div>
+        <div class="table-wrap" tabindex="0" role="region" aria-label="Scrollable protocol rankings">
+          <table>
+            <thead><tr>
+              <th scope="col">Rank</th><th scope="col">Protocol</th><th scope="col">Category</th><th scope="col">Chains</th>
+              <th scope="col" class="numeric"><button data-sort="tvl_usd">TVL</button></th>
+              <th scope="col" class="numeric"><button data-sort="change_7d">7d change</button></th>
+              <th scope="col" class="numeric"><button data-sort="age_days">Tracked</button></th>
+              <th scope="col" class="numeric"><button data-sort="implied_value_usd">Implied FDV</button></th>
+              <th scope="col"><a href="#/method">Why this value?</a><small>Family · 7d · age · chains</small></th>
+            </tr></thead>
+            <tbody id="rankings"></tbody>
+          </table>
+        </div>
+        <div id="no-results" class="empty" hidden><p>No protocols match these filters.</p><button id="clear">Clear filters</button></div>
+      </section>
+    </section>
+    <section id="page" hidden></section>
+    <noscript>Enable JavaScript to view the sealed snapshot and rankings.</noscript>
+  </main>
+  <footer class="shell footer" id="footer"></footer>
+</body>
+</html>
