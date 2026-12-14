@@ -6,7 +6,7 @@ if (data) start(data);
 else $('content').textContent = 'Snapshot data is missing. Run the entry and open the generated dashboard.';
 
 function start(data) {
-  const { rows, live, setAside, model, families, readinessModel, ownability } = data;
+  const { rows, live, setAside, model, families, readinessModel } = data;
   const readinessLabels = { tvl: 'TVL scale', age: 'Days tracked without a token identifier',
     momentum: '7d TVL momentum', chains: 'Chain count', watchlist: 'House watchlist' };
   const watchlist = new Set(data.watchlist);
@@ -196,10 +196,9 @@ function start(data) {
         <div class="detail-column">
           <section class="card detail-card" id="value" tabindex="-1">
             <h2>Value breakdown</h2>
-            <p class="muted">TVL × ${escape(row.family)} multiple × momentum × track record × chain breadth × ownability</p>
+            <p class="muted">TVL × ${escape(row.family)} multiple × momentum × track record × chain breadth</p>
             <p class="formula">${dollars(row.tvl_usd)} × ${product(row)} ≈ ${dollars(base)}</p>
             <p class="muted">Factors shown to three decimals. The calculation uses full precision.</p>
-            <p><strong>Ownability · ${factor(row.factors.ownability)}×.</strong> ${escape(row.ownability_reason)}</p>
             ${table('Value scenarios', ['Scenario', 'Multiple scale', 'Implied FDV'], [
               ['Bear', '×0.500', dollars(bear)], ['Base', '×1.000', dollars(base)], ['Bull', '×1.800', dollars(bull)],
             ])}
@@ -239,9 +238,9 @@ function start(data) {
     const { tvlFloor, tvlCap, ageCap, chainCap, weights, thresholds } = readinessModel;
     return `<a class="back" href="#/">← Back to rankings</a>
       <h1>Value model</h1>
-      <p class="formula">Implied FDV = snapshot TVL × calibrated multiple × momentum × track record × chain breadth × ownability</p>
+      <p class="formula">Implied FDV = snapshot TVL × calibrated multiple × momentum × track record × chain breadth</p>
       <div class="detail-grid">
-        <div class="detail-column"><section class="card detail-card">
+        <section class="card detail-card">
           <h2>Empirical family calibration</h2>
           <p>Take circulating market cap divided by TVL from live records with both figures positive. Use the family median and global live median (${factor(global)}). Blend their natural logs with family weight n / (n + 8), exponentiate, then clamp to [0.050, 2.500].</p>
           <p class="muted">An empty family uses the global median. An entirely empty calibration sample uses a neutral 1.000 prior.</p>
@@ -249,12 +248,6 @@ function start(data) {
           ${table('Family calibration', ['Family', 'Peer n', 'Peer median', 'Shrunk multiple'],
             Object.entries(families).map(([family, spec]) => [family, spec.n, factor(spec.peerMedian), factor(spec.multiple)]))}
         </section>
-        <section class="card detail-card">
-          <h2>Ownability by family</h2>
-          <p>These judgment-based factors reflect the relationship between TVL and potential token fee capture.</p>
-          ${table('Ownability by family', ['Family', 'Factor', 'Rationale'],
-            Object.entries(ownability).map(([family, spec]) => [family, factor(spec.factor), spec.reason]))}
-        </section></div>
         <div class="detail-column">
           <section class="card detail-card">
             <h2>Ranking factors</h2>
@@ -262,7 +255,6 @@ function start(data) {
               <li>Momentum is 1 + ${factor(model.changeWeight)} × 7d change / 100. Clip change to [${model.changeMin}%, +${model.changeMax}%]. Missing change uses zero.</li>
               <li>Track record is ${factor(model.ageBase)} + ${factor(model.ageWeight)} × ln(1 + min(days tracked, ${model.ageCap})) / ln(1 + ${model.ageCap}). Missing dates use ${factor(model.unknownAgeFactor)}.</li>
               <li>Chain breadth is 1 + ${factor(model.chainWeight)} × min(${model.extraChainCap}, max(0, chain count − 1)).</li>
-              <li>Ownability applies the family multiplier shown in the adjacent table.</li>
               <li>Rank at full precision with slug breaking ties. Values round to whole dollars with a $1 minimum. Percentile runs from 0 for last to 100 for first.</li>
             </ol>
           </section>

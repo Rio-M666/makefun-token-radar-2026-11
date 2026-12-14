@@ -27,12 +27,12 @@
   <main id="content" class="shell" tabindex="-1">
     <section id="board" hidden>
       <!-- Snapshot watchlist coverage is checked against the ranked board.
-           Family multiples use shrunk live market-cap/TVL medians. Ownability adjusts for the relationship between TVL and fee capture.
+           Family multiples use shrunk live market-cap/TVL medians.
            A separate readiness score combines TVL, observed age, momentum, chains and watchlist membership.
            Five-step family plans show capital tiers, fee caps, time, weekly checks and exits. -->
       <div class="board-heading">
         <h1 id="board-title"></h1>
-        <p class="lede">Implied FDV = TVL × peer multiple × momentum × track record × chain breadth × ownability</p>
+        <p class="lede">Implied FDV = TVL × peer multiple × momentum × track record × chain breadth</p>
         <dl id="summary" class="summary"></dl>
       </div>
       <div class="board-layout">
@@ -59,7 +59,7 @@
               <th scope="col" class="numeric"><button data-sort="implied_value_usd">Implied FDV</button></th>
               <th scope="col" class="numeric"><button data-sort="value_tvl">FDV/TVL</button></th>
               <th scope="col" class="numeric"><button data-sort="readiness">Readiness</button></th>
-              <th scope="col"><a href="#/model" title="Family × momentum × track record × chain breadth × ownability">Why · factor product</a></th>
+              <th scope="col"><a href="#/model" title="Family × momentum × track record × chain breadth">Why · factor product</a></th>
             </tr></thead>
             <tbody id="rankings"></tbody>
           </table>
