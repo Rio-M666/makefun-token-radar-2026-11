@@ -63,9 +63,9 @@ thead button { background: transparent; padding: 0; border: 0; color: inherit; }
 thead [aria-sort] { color: var(--accent); }
 tbody tr:last-child > * { border-bottom: 0; }
 tbody tr:hover { background: var(--raised); }
-#rankings td, #rankings th { padding-block: 8px; }
+#rankings td, #rankings th { padding-block: 7px; }
 #rankings { line-height: 1.2; }
-#rankings th { width: 28%; }
+#rankings th { width: 24%; }
 .protocol { color: var(--text); font-weight: 700; }
 .protocol:hover, .value, .watch-mark { color: var(--accent); }
 .watch-mark { margin-left: 5px; }
@@ -75,6 +75,20 @@ tbody tr:hover { background: var(--raised); }
 .rank, .factors { color: var(--muted); }
 .factors { font: 11px/1.25 ui-monospace, monospace; white-space: nowrap; }
 .factors a { color: inherit; }
+.readiness { color: var(--text); white-space: nowrap; }
+.readiness b { display: inline-block; margin-left: 2px; width: 1.4em; text-align: center; color: var(--accent); background: var(--raised); border: 1px solid var(--line); border-radius: 3px; }
+.scatter { display: block; width: 100%; height: auto; margin-top: 5px; }
+.scatter text { fill: var(--muted); font-size: 9px; }
+.scatter-grid line { stroke: var(--line); stroke-width: 1; }
+.scatter .board-dot { fill: var(--muted); opacity: .65; }
+.scatter .watch-dot, .scatter .leader-pin { fill: var(--accent); }
+.scatter .leader-number { fill: var(--bg); font-weight: 750; }
+.scatter .leader-line { stroke: var(--accent); stroke-width: 1; }
+.scatter-key, .scatter-leaders { color: var(--muted); font-size: 11px; }
+.scatter-key { display: flex; align-items: center; gap: 4px; }
+.watch-key { color: var(--accent); }
+.ranked-key { margin-left: 5px; }
+.leaders .scatter-leaders li + li { margin-top: 2px; }
 .signals { display: grid; gap: 12px; }
 .leaders { padding: 11px; }
 .leaders ol { list-style: none; padding: 0; margin-top: 8px; }

@@ -24,7 +24,9 @@ const families = {
   Exchanges: { categories: ['Dexs', 'NFT Marketplace', 'OTC Marketplace'] },
   Custody: { categories: ['CEX'] },
   Derivatives: { categories: ['Derivatives', 'Interest Rate Derivatives', 'Options', 'Synthetics', 'Prediction Market'] },
-  Yield: { categories: ['Yield', 'Yield Aggregator', 'Farm', 'Leveraged Farming', 'Options Vault', 'Liquidity Manager', 'Onchain Capital Allocator', 'Risk Curators', 'Basis Trading', 'Indexes', 'CeDeFi'] },
+  Yield: { categories: ['Yield', 'Farm', 'Leveraged Farming', 'Options Vault', 'Basis Trading', 'Indexes', 'CeDeFi'] },
+  'Yield Management': { categories: ['Yield Aggregator', 'Liquidity Manager'] },
+  'Capital Management': { categories: ['Onchain Capital Allocator', 'Risk Curators'] },
   Bridges: { categories: ['Bridge', 'Canonical Bridge', 'Cross Chain Bridge', 'Anchor BTC', 'Decentralized BTC'] },
   Staking: { categories: ['Liquid Staking', 'Liquid Restaking', 'Restaked BTC', 'Restaking', 'Staking Pool', 'Token Locker'] },
   CDP: { categories: ['CDP', 'CDP Manager', 'Collateral Management', 'Algo-Stables', 'Dual-Token Stablecoin'] },
@@ -33,6 +35,21 @@ const families = {
   Other: { categories: [] },
 };
 type Family = keyof typeof families;
+const ownability: Record<Family, { factor: number; reason: string }> = {
+  Lending: { factor: 1, reason: 'The protocol operates the credit market and can collect fees on borrowing activity.' },
+  Exchanges: { factor: 1, reason: 'The protocol operates a trading venue and can collect fees on executed trades.' },
+  Custody: { factor: 1, reason: 'The venue operates the custody and trading service that generates its customer fees.' },
+  Derivatives: { factor: 1, reason: 'The protocol operates markets and can collect fees on execution or settlement.' },
+  Yield: { factor: 1, reason: 'The protocol operates the primary yield product and can set fees on its positions.' },
+  'Yield Management': { factor: 0.75, reason: 'Deposits route to underlying venues. The manager captures a share of yield or fees on top of those venues.' },
+  'Capital Management': { factor: 0.55, reason: 'TVL is client capital under management. The curator typically earns a management or performance cut, and a token has a weak claim on the underlying capital.' },
+  Bridges: { factor: 1, reason: 'The protocol operates transfer infrastructure and can charge for executed transfers.' },
+  Staking: { factor: 1, reason: 'The protocol operates delegation or staking infrastructure and can collect a share of rewards.' },
+  CDP: { factor: 1, reason: 'The protocol sets the terms of its debt system and can collect stability or liquidation fees.' },
+  Payments: { factor: 1, reason: 'The protocol operates a payment or issuance product and can collect fees from its use.' },
+  'Real-world assets': { factor: 0.85, reason: 'Issuer assets back the positions. Protocol revenue depends on servicing or distribution terms.' },
+  Other: { factor: 1, reason: 'This mixed family uses a neutral factor because the category provides no consistent fee-ownership signal.' },
+};
 const categories = new Map<string, Family>(
   (Object.keys(families) as Family[]).flatMap(family =>
     families[family].categories.map(category => [category, family] as const)),
@@ -43,6 +60,12 @@ const model = {
   ageBase: 0.78, ageWeight: 0.30, ageCap: 1460, unknownAgeFactor: 0.85,
   chainWeight: 0.025, extraChainCap: 4,
 };
+const readinessModel = {
+  tvlFloor: 1_000_000, tvlCap: 1_000_000_000, ageCap: 730, chainCap: 5,
+  weights: { tvl: 35, age: 25, momentum: 20, chains: 10, watchlist: 10 },
+  thresholds: { S: 80, A: 65, B: 50 },
+};
+const bounded = (value: number) => Math.max(0, Math.min(1, value));
 const noRecordedToken = (p: Protocol) => p.gecko_id === null && p.symbol === null;
 const excludedCategories = new Set(['Bridge', 'Canonical Bridge', 'Liquid Staking', 'Liquid Restaking', 'Restaked BTC', 'CEX']);
 const exchangePrefix = /^(Binance|Coinbase|Bybit|Kraken|Bitget|OKX|Bitfinex|Gemini)/i;
@@ -70,7 +93,7 @@ function median(values: number[]) {
   return (values[Math.floor((values.length - 1) / 2)] + values[Math.floor(values.length / 2)]) / 2;
 }
 
-function score(p: Protocol, asOf: string, multiple: number) {
+function score(p: Protocol, asOf: string, multiple: number, ownership: number) {
   const elapsed = (Date.parse(asOf) - Date.parse(p.listed_at ?? '')) / 86_400_000;
   const age_days = Number.isFinite(elapsed) ? Math.max(0, Math.floor(elapsed)) : null;
   const adjustedChange = Math.max(model.changeMin, Math.min(model.changeMax, p.change_7d ?? 0));
@@ -78,8 +101,22 @@ function score(p: Protocol, asOf: string, multiple: number) {
   const track = age_days === null ? model.unknownAgeFactor :
     model.ageBase + model.ageWeight * Math.log1p(Math.min(age_days, model.ageCap)) / Math.log1p(model.ageCap);
   const breadth = 1 + model.chainWeight * Math.min(model.extraChainCap, Math.max(0, p.chains.length - 1));
-  const value = p.tvl_usd * multiple * momentum * track * breadth;
-  return { age_days, factors: { multiple, momentum, track, breadth }, value };
+  const value = p.tvl_usd * multiple * momentum * track * breadth * ownership;
+  return { age_days, factors: { multiple, momentum, track, breadth, ownability: ownership }, value };
+}
+
+function launchReadiness(p: Protocol, age: number | null, watched: boolean) {
+  const { tvlFloor, tvlCap, ageCap, chainCap, weights, thresholds } = readinessModel;
+  const components = {
+    tvl: weights.tvl * bounded(Math.log(Math.max(tvlFloor, p.tvl_usd) / tvlFloor) / Math.log(tvlCap / tvlFloor)),
+    age: weights.age * bounded((age ?? 0) / ageCap),
+    momentum: weights.momentum * bounded(((p.change_7d ?? 0) - model.changeMin) / (model.changeMax - model.changeMin)),
+    chains: weights.chains * bounded(p.chains.length / chainCap),
+    watchlist: watched ? weights.watchlist : 0,
+  };
+  const score = Math.round(Object.values(components).reduce((total, points) => total + points, 0));
+  const tier = score >= thresholds.S ? 'S' : score >= thresholds.A ? 'A' : score >= thresholds.B ? 'B' : 'C';
+  return { score, tier, components };
 }
 
 export function parseSnapshot(text: string): Snapshot {
@@ -132,7 +169,8 @@ export function buildRadar(snapshot: Snapshot) {
       }
     } else {
       const family = familyOf(p);
-      candidates.push({ protocol: p, family, ...score(p, snapshot.as_of, calibration.get(family)!.multiple) });
+      candidates.push({ protocol: p, family,
+        ...score(p, snapshot.as_of, calibration.get(family)!.multiple, ownability[family].factor) });
     }
   }
   const board = candidates.sort((a, b) => b.value - a.value ||
@@ -149,6 +187,8 @@ export function buildRadar(snapshot: Snapshot) {
       const farm = farmPlan(protocol, breakdown.family);
       return {
         ...protocol, ...breakdown, rank: index + 1,
+        ownability_reason: ownability[breakdown.family].reason,
+        readiness: launchReadiness(protocol, breakdown.age_days, watched.has(protocol.slug)),
         implied_value_usd: usd(1),
         value_tvl: protocol.tvl_usd > 0 ? usd(1) / protocol.tvl_usd : null,
         percentile: 100 * (candidates.length - index - 1) / Math.max(1, candidates.length - 1),
@@ -161,7 +201,7 @@ export function buildRadar(snapshot: Snapshot) {
     });
   const { as_of, source, floor_usd, watchlist } = snapshot;
   return { board, radar: { as_of, source, floor_usd, watchlist, model,
-    families: Object.fromEntries(calibration), rows: board, setAside, exclusionCounts, live } };
+    readinessModel, ownability, families: Object.fromEntries(calibration), rows: board, setAside, exclusionCounts, live } };
 }
 
 export function dataScript(radar: ReturnType<typeof buildRadar>['radar']): string {
@@ -206,6 +246,18 @@ function farmPlan(p: Protocol, family: Family) {
       ['Redeem 10% of vault shares and reconcile the receipt against the quoted share price.', 15, 15],
       ['Each week log share price, underlying exposure and queue length. Compare net yield with holding.', 0, 12],
       ['Queue a full redemption if the strategy changes or the underlying-adjusted share price falls 2%.', 18, 15],
+    ],
+    'Yield Management': [
+      [`Allocate up to ${budget} after checking which venues receive deposits, how often the strategy rebalances and what it charges.`, 15, 18],
+      ['Redeem 10% and compare the net receipt with direct exposure to the largest underlying venue.', 15, 15],
+      ['Each week record allocation changes, venue concentration and yield net of management fees.', 0, 12],
+      ['Withdraw if a venue exceeds your concentration limit or the strategy moves into an unreviewed venue.', 18, 15],
+    ],
+    'Capital Management': [
+      [`Choose one curated market and allocate up to ${budget} after checking the curator mandate, collateral and concentration caps.`, 15, 20],
+      ['Redeem 10% and compare the available exit liquidity with the curator’s reported allocations.', 15, 15],
+      ['Each week record curator fee, collateral concentration, utilization and any cap or mandate changes.', 0, 12],
+      ['Request a full exit if collateral changes without review, or the market cannot meet the test redemption.', 20, 15],
     ],
     Bridges: [
       [`Quote an existing transfer to ${p.chains[1] ?? 'a supported destination'} and send 10% of ${budget} to a wallet you control.`, 18, 18],
