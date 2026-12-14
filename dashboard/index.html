@@ -17,26 +17,24 @@
       <nav aria-label="Main navigation">
         <a href="#/" data-nav="board">Rankings</a>
         <a href="#/board?watch=1" data-nav="watch">Watchlist</a>
-        <a href="#/live" data-nav="live">Live tokens</a>
-        <a href="#/method" data-nav="method">Model</a>
+        <a href="#/live" data-nav="live">Live</a>
+        <a href="#/set-aside" data-nav="set-aside">Set aside</a>
+        <a href="#/model" data-nav="model">Model</a>
       </nav>
       <span class="snapshot" id="snapshot"></span>
     </div>
   </header>
   <main id="content" class="shell" tabindex="-1">
     <section id="board" hidden>
-      <div class="hero">
-        <div class="hero-copy">
-          <p class="eyebrow" id="scope"></p>
-          <h1 id="board-title"></h1>
-          <p id="board-description" class="lede"></p>
-          <dl id="summary" class="summary"></dl>
-        </div>
-        <section class="leaders" aria-labelledby="leaders-title">
-          <h2 id="leaders-title">Highest implied values</h2>
-          <div id="leaders"></div>
-        </section>
+      <!-- Snapshot watchlist coverage is checked against the ranked board.
+           Family multiples use live market-cap/TVL medians with log-space shrinkage.
+           Five-step family plans show capital tiers, fee caps, time, weekly checks and exits. -->
+      <div class="board-heading">
+        <h1 id="board-title"></h1>
+        <p class="lede">Implied FDV = TVL × peer multiple × momentum × track record × chain breadth</p>
+        <dl id="summary" class="summary"></dl>
       </div>
+      <div class="board-layout">
       <section class="board-panel" aria-labelledby="ranking-title">
         <div class="panel-head">
           <div><h2 id="ranking-title">Protocol rankings</h2><p id="result-count" role="status"></p></div>
@@ -50,18 +48,34 @@
         <div class="table-wrap" tabindex="0" role="region" aria-label="Scrollable protocol rankings">
           <table>
             <thead><tr>
-              <th scope="col">Rank</th><th scope="col">Protocol</th><th scope="col">Category</th><th scope="col">Chains</th>
+              <th scope="col"><button data-sort="rank">#</button></th>
+              <th scope="col"><button data-sort="name">Protocol</button></th>
+              <th scope="col"><button data-sort="category">Category</button></th>
+              <th scope="col"><button data-sort="chain_count">Chains</button></th>
               <th scope="col" class="numeric"><button data-sort="tvl_usd">TVL</button></th>
               <th scope="col" class="numeric"><button data-sort="change_7d">7d change</button></th>
               <th scope="col" class="numeric"><button data-sort="age_days">Tracked</button></th>
               <th scope="col" class="numeric"><button data-sort="implied_value_usd">Implied FDV</button></th>
-              <th scope="col"><a href="#/method">Why this value?</a><small>Family · 7d · age · chains</small></th>
+              <th scope="col" class="numeric"><button data-sort="value_tvl">FDV/TVL</button></th>
+              <th scope="col"><a href="#/model" title="Family × momentum × track record × chain breadth">Why · factor product</a></th>
             </tr></thead>
             <tbody id="rankings"></tbody>
           </table>
         </div>
         <div id="no-results" class="empty" hidden><p>No protocols match these filters.</p><button id="clear">Clear filters</button></div>
       </section>
+      <aside class="signals" aria-label="Board signals">
+        <section class="card leaders" aria-labelledby="leaders-title">
+          <h2 id="leaders-title">Top 10 implied FDV</h2>
+          <p class="muted scale" id="bar-scale"></p>
+          <ol id="leaders"></ol>
+        </section>
+        <section class="card leaders" aria-labelledby="movers-title">
+          <h2 id="movers-title">7d TVL movers</h2>
+          <ol id="movers"></ol>
+        </section>
+      </aside>
+      </div>
     </section>
     <section id="page" hidden></section>
     <noscript>Enable JavaScript to view the sealed snapshot and rankings.</noscript>

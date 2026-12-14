@@ -19,20 +19,18 @@ interface Snapshot {
   watchlist: string[];
 }
 
-// FDV/TVL assumptions proxy fee-generating capacity per dollar of TVL.
-// Turnover and recurring fees earn higher multiples than custody or backing.
 const families = {
-  Lending: { multiple: 0.55, categories: ['Lending', 'Uncollateralized Lending', 'Collateral Markets'] },
-  Exchanges: { multiple: 0.75, categories: ['Dexs', 'NFT Marketplace', 'OTC Marketplace'] },
-  Custody: { multiple: 0.06, categories: ['CEX'] },
-  Derivatives: { multiple: 0.90, categories: ['Derivatives', 'Interest Rate Derivatives', 'Options', 'Synthetics', 'Prediction Market'] },
-  Yield: { multiple: 0.32, categories: ['Yield', 'Yield Aggregator', 'Farm', 'Leveraged Farming', 'Options Vault', 'Liquidity Manager', 'Onchain Capital Allocator', 'Risk Curators', 'Basis Trading', 'Indexes', 'CeDeFi'] },
-  Bridges: { multiple: 0.12, categories: ['Bridge', 'Canonical Bridge', 'Cross Chain Bridge', 'Anchor BTC', 'Decentralized BTC'] },
-  Staking: { multiple: 0.20, categories: ['Liquid Staking', 'Liquid Restaking', 'Restaked BTC', 'Restaking', 'Staking Pool', 'Token Locker'] },
-  CDP: { multiple: 0.42, categories: ['CDP', 'CDP Manager', 'Collateral Management', 'Algo-Stables', 'Dual-Token Stablecoin'] },
-  Payments: { multiple: 0.18, categories: ['Payments', 'Crypto Card Issuer', 'Stablecoin Issuer', 'Stablecoin Wrapper', 'Reserve Currency'] },
-  'Real-world assets': { multiple: 0.24, categories: ['RWA'] },
-  Other: { multiple: 0.28, categories: [] },
+  Lending: { categories: ['Lending', 'Uncollateralized Lending', 'Collateral Markets'] },
+  Exchanges: { categories: ['Dexs', 'NFT Marketplace', 'OTC Marketplace'] },
+  Custody: { categories: ['CEX'] },
+  Derivatives: { categories: ['Derivatives', 'Interest Rate Derivatives', 'Options', 'Synthetics', 'Prediction Market'] },
+  Yield: { categories: ['Yield', 'Yield Aggregator', 'Farm', 'Leveraged Farming', 'Options Vault', 'Liquidity Manager', 'Onchain Capital Allocator', 'Risk Curators', 'Basis Trading', 'Indexes', 'CeDeFi'] },
+  Bridges: { categories: ['Bridge', 'Canonical Bridge', 'Cross Chain Bridge', 'Anchor BTC', 'Decentralized BTC'] },
+  Staking: { categories: ['Liquid Staking', 'Liquid Restaking', 'Restaked BTC', 'Restaking', 'Staking Pool', 'Token Locker'] },
+  CDP: { categories: ['CDP', 'CDP Manager', 'Collateral Management', 'Algo-Stables', 'Dual-Token Stablecoin'] },
+  Payments: { categories: ['Payments', 'Crypto Card Issuer', 'Stablecoin Issuer', 'Stablecoin Wrapper', 'Reserve Currency'] },
+  'Real-world assets': { categories: ['RWA'] },
+  Other: { categories: [] },
 };
 type Family = keyof typeof families;
 const categories = new Map<string, Family>(
@@ -64,9 +62,15 @@ function houseExclusionReasons(p: Protocol): string[] {
   return reasons;
 }
 
-function score(p: Protocol, asOf: string) {
-  const family = categories.get(p.category ?? '') ?? 'Other';
-  const multiple = families[family].multiple;
+const familyOf = (p: Protocol) => categories.get(p.category ?? '') ?? 'Other';
+
+function median(values: number[]) {
+  if (!values.length) return null;
+  values.sort((a, b) => a - b);
+  return (values[Math.floor((values.length - 1) / 2)] + values[Math.floor(values.length / 2)]) / 2;
+}
+
+function score(p: Protocol, asOf: string, multiple: number) {
   const elapsed = (Date.parse(asOf) - Date.parse(p.listed_at ?? '')) / 86_400_000;
   const age_days = Number.isFinite(elapsed) ? Math.max(0, Math.floor(elapsed)) : null;
   const adjustedChange = Math.max(model.changeMin, Math.min(model.changeMax, p.change_7d ?? 0));
@@ -75,7 +79,7 @@ function score(p: Protocol, asOf: string) {
     model.ageBase + model.ageWeight * Math.log1p(Math.min(age_days, model.ageCap)) / Math.log1p(model.ageCap);
   const breadth = 1 + model.chainWeight * Math.min(model.extraChainCap, Math.max(0, p.chains.length - 1));
   const value = p.tvl_usd * multiple * momentum * track * breadth;
-  return { family, age_days, factors: { multiple, momentum, track, breadth }, value };
+  return { age_days, factors: { multiple, momentum, track, breadth }, value };
 }
 
 export function parseSnapshot(text: string): Snapshot {
@@ -88,105 +92,166 @@ export function parseSnapshot(text: string): Snapshot {
 }
 
 export function buildRadar(snapshot: Snapshot) {
+  const live = snapshot.protocols.filter(p => !noRecordedToken(p))
+    .map(({ name, slug, category, mcap_usd, tvl_usd, ...rest }) => {
+      const ratio = (mcap_usd ?? 0) / tvl_usd;
+      return { name, slug, category, mcap_usd, family: familyOf({ name, slug, category, mcap_usd, tvl_usd, ...rest }),
+        ratio: Number.isFinite(ratio) && ratio > 0 && tvl_usd > 0 ? ratio : null };
+    })
+    .sort((a, b) => (b.mcap_usd ?? -1) - (a.mcap_usd ?? -1) || a.slug.localeCompare(b.slug));
+  const eligiblePeers = live.flatMap(p => p.ratio === null ? [] : [{ ...p, ratio: p.ratio }]);
+  const globalMedian = median(eligiblePeers.map(p => p.ratio));
+  const peerGroups = new Map((Object.keys(families) as Family[]).map(family =>
+    [family, eligiblePeers.filter(p => p.family === family)] as const));
+  const calibration = new Map([...peerGroups].map(([family, peers]) => {
+    const peerMedian = median(peers.map(p => p.ratio));
+    const n = peers.length;
+    const weight = n / (n + 8);
+    // Use the market's own pricing of comparable live protocols. Sparse
+    // families borrow strength from the whole market in log-multiple space.
+    const globalAnchor = globalMedian ?? 1;
+    const shrunk = Math.exp(weight * Math.log(peerMedian ?? globalAnchor) +
+      (1 - weight) * Math.log(globalAnchor));
+    const multiple = Math.max(0.05, Math.min(2.5, shrunk));
+    return [family, { ...families[family], multiple, n, peerMedian, globalMedian }] as const;
+  }));
+  // Groups inherit the live list's descending market-cap order.
+  const comparables = new Map([...peerGroups].map(([family, peers]) =>
+    [family, peers.filter(peer => peer.ratio >= 0.03 && peer.ratio <= 1.5).slice(0, 3)] as const));
   const candidates = [];
   const setAside = [];
+  const exclusionCounts: Record<string, number> = {};
+  const watched = new Set(snapshot.watchlist);
   for (const p of snapshot.protocols.filter(noRecordedToken)) {
     const reasons = houseExclusionReasons(p);
     if (reasons.length) {
       setAside.push({ slug: p.slug, name: p.name, category: p.category, reasons });
+      for (const reason of reasons) {
+        const type = reason.split(':')[0];
+        exclusionCounts[type] = (exclusionCounts[type] ?? 0) + 1;
+      }
     } else {
-      candidates.push({ protocol: p, ...score(p, snapshot.as_of) });
+      const family = familyOf(p);
+      candidates.push({ protocol: p, family, ...score(p, snapshot.as_of, calibration.get(family)!.multiple) });
     }
   }
   const board = candidates.sort((a, b) => b.value - a.value ||
     (a.protocol.slug < b.protocol.slug ? -1 : Number(a.protocol.slug > b.protocol.slug)))
-    .map(({ protocol, value, ...breakdown }, index) => ({
-      ...protocol, ...breakdown, rank: index + 1,
-      implied_value_usd: Math.max(1, Math.round(value)),
-      farm_steps: farmSteps(protocol, breakdown.family),
-    }));
-  const live = snapshot.protocols.filter(p => !noRecordedToken(p))
-    .map(({ name, slug, category, mcap_usd }) => ({ name, slug, category, mcap_usd }))
-    .sort((a, b) => (b.mcap_usd ?? -1) - (a.mcap_usd ?? -1));
+    .map(({ protocol, value, ...breakdown }, index) => {
+      const usd = (multiplier: number) => Math.max(1, Math.round(value * multiplier));
+      const signals = [];
+      const change = protocol.change_7d;
+      if (watched.has(protocol.slug)) signals.push('Watchlist');
+      if (change !== null && Math.abs(change) >= 5) signals.push(`Momentum ${change > 0 ? '+' : ''}${change.toFixed(1)}%`);
+      if ((breakdown.age_days ?? 0) >= 365) signals.push(`Veteran ${breakdown.age_days}d`);
+      if (protocol.chains.length >= 3) signals.push(`${protocol.chains.length} chains`);
+      if (protocol.tvl_usd < snapshot.floor_usd) signals.push('Below floor');
+      const farm = farmPlan(protocol, breakdown.family);
+      return {
+        ...protocol, ...breakdown, rank: index + 1,
+        implied_value_usd: usd(1),
+        value_tvl: protocol.tvl_usd > 0 ? usd(1) / protocol.tvl_usd : null,
+        percentile: 100 * (candidates.length - index - 1) / Math.max(1, candidates.length - 1),
+        signals,
+        scenarios: { bear: usd(0.5), base: usd(1), bull: usd(1.8) },
+        peers: comparables.get(breakdown.family)!,
+        farm,
+        farm_steps: farm.steps.map(step => `${step.action} Fee cap $${step.fee} · ${step.minutes} min.`),
+      };
+    });
   const { as_of, source, floor_usd, watchlist } = snapshot;
-  return { board, radar: { as_of, source, floor_usd, watchlist, model, families, rows: board, setAside, live } };
+  return { board, radar: { as_of, source, floor_usd, watchlist, model,
+    families: Object.fromEntries(calibration), rows: board, setAside, exclusionCounts, live } };
 }
 
 export function dataScript(radar: ReturnType<typeof buildRadar>['radar']): string {
   return `window.RADAR = ${JSON.stringify(radar)};\n`;
 }
 
-function farmSteps(p: Protocol, family: Family): string[] {
+function farmPlan(p: Protocol, family: Family) {
   const chain = p.chains[0] ?? 'a supported network';
-  const destination = p.chains[1] ?? 'a supported destination';
-  const budget = p.tvl_usd >= 100_000_000 ? '$100' : '$30';
-  const tvl = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 }).format(p.tvl_usd);
-  const entry = `Open ${p.name}'s official app and confirm the supported assets and exit route on ${chain}. The snapshot shows ${tvl} in TVL. Check the minimum before setting aside ${budget} for a pilot. Budget $0 and 10 minutes for these checks.`;
-  const spot = [
-    `Execute one swap you already need on ${p.name}, using up to ${budget} and a 0.5% slippage ceiling. Allow 10 minutes and up to $5 for fees.`,
-    `If a matching pool exists, add up to ${budget} of liquidity and record your entry price. Limit network fees to $5 and spend 15 minutes checking both assets.`,
-    'After 14 days, compare earned fees with holding the two assets outright. Allow 10 minutes for the comparison and up to $5 in network fees if you exit.',
-  ];
-  const venue = [
-    `Find an order for a trade you already intend to make and compare the spread, fees and withdrawal minimum against your ${budget} cap. Spend 10 minutes and $0 on quotes.`,
-    'Place a single small limit order, or use the venue’s supported fixed-price order if there is no order book. Allow 10 minutes and cap total fees at $5.',
-    'After settlement, test delivery or withdrawal to your own wallet. Allow 15 minutes plus settlement time, with a $5 fee ceiling.',
-  ];
-  const playbooks: Record<Family, string[]> = {
+  const capital = p.tvl_usd >= 250_000_000 ? 10_000 : p.tvl_usd >= 50_000_000 ? 2_000 : 500;
+  const budget = '$' + capital.toLocaleString('en-US');
+  type Task = [action: string, fee: number, minutes: number];
+  const playbooks: Record<Family, Task[]> = {
     Lending: [
-      `Supply up to ${budget} of a supported stable asset on ${chain}. Confirm withdrawals are enabled. Allow 15 minutes and $5 for approval and supply fees.`,
-      'If collateralized borrowing is available, borrow at most 15% of the supplied value in the same denomination and retain it for repayment. Allow 10 minutes and budget up to $5 plus interest.',
-      'Check utilization after seven days, repay principal and accrued interest, then redeem a small amount of collateral. Allow 15 minutes and up to $8 in network fees.',
+      [`Supply up to ${budget} of a supported stable asset after checking the reserve cap and available withdrawals.`, 12, 15],
+      ['Redeem 10% of the deposit immediately and log realized fees and the withdrawal fill.', 12, 10],
+      ['Each week record utilization, supply APR and available liquidity for the reserve.', 0, 10],
+      ['Redeem the remaining deposit if utilization exceeds 90% or the collateral asset falls 1% below its peg.', 15, 15],
     ],
-    Exchanges: p.category === 'Dexs' ? spot : venue,
-    Custody: venue,
-    Derivatives: p.category === 'Prediction Market' ? [
-      'Read the resolution rules for one market and note its close date and dispute window. Spend 10 minutes and $0 on research.',
-      'Place a single outcome position using at most $5 of principal and a $2 fee ceiling. Allow 10 minutes to check the order and fill.',
-      'Log the fill and check settlement at resolution. Allow 10 minutes and $3 in fees to close or redeem if eligible.',
-    ] : [
-      'Inspect contract size, collateral requirements and expiry or funding. Spend 15 minutes and $0 to compare one contract against an exposure you already hold.',
-      `If a suitable hedge exists, use up to ${budget} of margin and offset only a small portion of the existing exposure without borrowing additional funds. Allow 15 minutes and $5 for fees, plus any premium or funding.`,
-      'Review funding or expiry after 24 hours and close the hedge if its carrying cost exceeds your limit. Allow 10 minutes and cap closing fees at $5.',
+    Exchanges: [
+      [p.category === 'Dexs' ? `Execute a needed swap using up to 10% of ${budget} with a 0.5% slippage limit.` :
+        `Place one fixed-price or limit order using up to 10% of ${budget} after checking settlement and delivery terms.`, 10, 12],
+      [p.category === 'Dexs' ? `Allocate the remaining capital to a supported two-sided pool and record the holding benchmark.` :
+        'Test delivery or withdrawal to your own wallet and save the receipt and order book spread.', 18, 18],
+      ['Each week compare net execution or liquidity fees against the quoted spread and holding benchmark.', 0, 12],
+      ['Withdraw inventory or remove liquidity if net returns trail holding by 2% or settlement pauses.', 18, 15],
+    ],
+    Custody: [
+      [`Fund the venue with up to ${budget} after checking account eligibility and withdrawal limits.`, 10, 15],
+      ['Withdraw 10% to a controlled wallet and record settlement time and net receipt.', 15, 12],
+      ['Each week reconcile available balance against fills, statements and withdrawal status.', 0, 10],
+      ['Cancel open orders and withdraw remaining funds if settlement exceeds the published service window.', 15, 15],
+    ],
+    Derivatives: [
+      [`Reserve ${budget} and compare a supported contract’s payoff, expiry, margin and worst-case loss.`, 0, 18],
+      [p.category === 'Prediction Market' ? 'Read the outcome and dispute rules, then place one unlevered position using at most 5% of the reserve.' :
+        'Use at most 20% of the reserve for a defined-risk hedge against existing exposure and record the close quote.', 15, 15],
+      ['Each week review funding, mark price and time to expiry or resolution.', 0, 12],
+      ['Close if projected carry or remaining downside exceeds 5% of the reserve. Redeem any settled proceeds.', 15, 15],
     ],
     Yield: [
-      `Choose a vault whose underlying asset you already hold. Deposit up to ${budget} after checking share pricing and withdrawal rules. Allow 15 minutes and $5 for fees.`,
-      'Record share count and underlying value at entry and again after seven days. Spend 10 minutes and $0 to separate share-price growth from changes in the underlying asset.',
-      'Request a small withdrawal and record the actual redemption amount and queue delay. Allow 15 minutes plus the queue time and budget up to $5 in fees.',
+      [`Deposit up to ${budget} into a vault holding an asset you already own after reviewing strategy and queue terms.`, 15, 18],
+      ['Redeem 10% of vault shares and reconcile the receipt against the quoted share price.', 15, 15],
+      ['Each week log share price, underlying exposure and queue length. Compare net yield with holding.', 0, 12],
+      ['Queue a full redemption if the strategy changes or the underlying-adjusted share price falls 2%.', 18, 15],
     ],
     Bridges: [
-      `Quote a transfer from ${chain} to ${destination} for a payment or deposit you already need. Check the destination asset and minimum received. Spend 10 minutes and $0.`,
-      `Route a test transfer of up to ${budget} to your own destination address. Allow 15 minutes plus finality and cap the combined network and relay fees at $5.`,
-      'Confirm destination settlement and use the delivered funds for the intended transaction. Allow 10 minutes after finality and up to $3 in destination fees.',
+      [`Quote an existing transfer to ${p.chains[1] ?? 'a supported destination'} and send 10% of ${budget} to a wallet you control.`, 18, 18],
+      ['Confirm destination balance and finality before routing the remaining planned transfer.', 25, 15],
+      ['Each week review relay delays and outstanding claims before making another scheduled transfer.', 0, 10],
+      ['Pause transfers if finality exceeds twice the quoted time and follow the documented recovery path.', 20, 20],
     ],
     Staking: [
-      `Stake up to ${budget} of the supported asset on ${chain} after verifying the unbonding period. Allow 15 minutes and $5 in network fees.`,
-      'Hold the receipt or delegated position for 14 days and compare its redemption value against underlying stake. Budget $0 and five minutes a week to check.',
-      'Submit a small unstake request to measure the exit delay, then log the final payout. Allow 15 minutes plus the unbonding period and up to $5 in fees.',
+      [`Stake up to ${budget} after comparing validator concentration, slashing terms and the unbonding window.`, 12, 18],
+      ['Request redemption of 10% and record the wait and difference between receipt and underlying value.', 12, 12],
+      ['Each week record validator performance, rewards and the receipt discount where applicable.', 0, 10],
+      ['Start unbonding if the validator is slashed or the receipt discount exceeds 2%.', 15, 15],
     ],
     CDP: [
-      `Check the liquidation ratio and post up to ${budget} of supported collateral if the minimum permits. Allow 15 minutes and $5 in network fees.`,
-      'If you mint debt, keep the collateral ratio above both 300% and twice the published liquidation ratio. Reserve the minted asset for repayment. Allow 10 minutes and $5 in fees plus interest.',
-      'Check the ratio after seven days, burn the outstanding debt and reclaim the collateral. Allow 15 minutes and $8 in network fees.',
+      [`Post up to ${budget} of eligible collateral after checking the oracle, debt floor and liquidation ratio.`, 12, 15],
+      ['If the minimum fits, mint while maintaining at least 300% collateral and twice the liquidation ratio. Hold proceeds for repayment.', 12, 15],
+      ['Each week review oracle deviation, stability fees and collateral ratio. Set an alert above your ratio floor.', 0, 12],
+      ['Repay and withdraw if collateral approaches the ratio floor or the oracle diverges 2% from market.', 20, 15],
     ],
     Payments: [
-      `Check funding and redemption minimums, then load up to ${budget} into a supported balance on ${chain}. Allow 15 minutes and cap fees at $5.`,
-      'Send a small invoice payment or test a supported transfer between accounts you control. Allow 10 minutes and up to $3 for fees.',
-      'Reconcile the receipt against the debited balance and redeem the unused funds if the minimum permits. Allow 15 minutes and $5 in fees.',
+      [`Load up to ${budget} after confirming supported settlement currencies and the redemption minimum.`, 12, 15],
+      ['Pay one intended invoice, save the receipt and reconcile the debit with the settled amount.', 8, 12],
+      ['Each week reconcile settlement time and effective payment fees against outstanding invoices.', 0, 10],
+      ['Redeem unused balance if two payments miss the quoted window or redemption terms change.', 15, 15],
     ],
     'Real-world assets': [
-      'Review access requirements, backing disclosures and the next redemption window. Allow 20 minutes and $0 to check whether the product is available to you.',
-      `If eligible and the minimum permits it, subscribe with up to ${budget} and record the starting net asset value. Allocate 15 minutes and up to $5 in fees.`,
-      'At the next published valuation, compare the reported return with the redemption quote, including fees. Allow 10 minutes and $0 for the check.',
+      [`Check eligibility, backing and redemption windows. Subscribe with up to ${budget} if the minimum fits.`, 15, 20],
+      ['Record the subscription NAV and request a partial redemption at the first available dealing window.', 15, 15],
+      ['Each week check reserve disclosures, NAV dates and queued redemption status.', 0, 12],
+      ['Request full redemption at the next window if the NAV publication or a payout misses its schedule.', 20, 15],
     ],
     Other: [
-      `Complete one core action on ${p.name}: use the primary workflow shown in the app, or its demo if there is no small position. Allow 15 minutes and cap funds at ${budget} and fees at $5.`,
-      'Keep any supported position open for seven days and repeat one useful workflow the following week. Spend 10 minutes and budget up to $5 for the repeat action.',
-      'Read one active proposal and leave feedback in the official governance forum if it is open. Allow 15 minutes and $0 for an offchain comment.',
+      [`Identify the app’s primary transaction and rehearse it in a read-only preview or demo using a ${budget} cap.`, 0, 15],
+      ['Execute one useful supported transaction with up to 10% of the capital and record the resulting balance or receipt.', 12, 15],
+      ['Each week reconcile the receipt or position and check status before repeating a transaction you need.', 0, 10],
+      ['Revoke unused approvals and withdraw any recoverable balance if the quoted exit fails or terms change.', 15, 15],
     ],
   };
-  const review = `Save the transaction IDs and check ${p.name}'s official rewards terms before adding funds. Allow 10 minutes and $0. Treat any quoted transaction budgets as ceilings and skip actions above them.`;
-  return [entry, ...playbooks[family], review];
+  const setup: Task = [`Open ${p.name}’s official app for ${chain}. Verify the contract and exit path before reserving ${budget} in working capital.`, 0, 15];
+  const steps = [setup, ...playbooks[family]].map(([action, fee, minutes]) => ({ action, fee, minutes }));
+  return {
+    capital,
+    fees: steps.reduce((total, step) => total + step.fee, 0),
+    minutes: steps.reduce((total, step) => total + step.minutes, 0),
+    steps,
+  };
 }
 
 export function boardIssue(board: ReturnType<typeof buildRadar>['board'], snapshot: Snapshot): string | null {

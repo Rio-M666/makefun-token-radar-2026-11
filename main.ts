@@ -45,7 +45,7 @@ function run(): void {
     copyAssets(join(root, directory), join(output, directory));
   }
   writeFileSync(join(output, 'dossier.json'), buildDossier(output, { text_max_bytes: 65_536 }));
-  console.log(`Ranked ${board.length} protocols (${radar.watchlist.length} watchlist, ${radar.live.length} live records outside the ranking). Output: ${output}`);
+  console.log(`Ranked ${board.length} protocols (${radar.watchlist.length} watchlist, ${radar.setAside.length} set aside, ${radar.live.length} live separated). Output: ${output}`);
 }
 
 try {

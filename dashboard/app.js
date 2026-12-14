@@ -18,7 +18,13 @@ function start(data) {
     '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
   })[ch]);
   const link = row => '#/p/' + encodeURIComponent(row.slug);
-  const percent = value => value == null ? '—' : (value > 0 ? '+' : '') + value + '%';
+  const percent = value => value == null ? '—' : (value > 0 ? '+' : '') + value.toFixed(1) + '%';
+  const factor = value => value == null ? '—' : value.toFixed(3);
+  const product = row => Object.values(row.factors).map(factor).join(' × ');
+  const dollars = value => value == null ? '—' : money.format(value);
+  const table = (label, headings, body) => `<div class="table-scroll" tabindex="0" role="region" aria-label="${label}">
+    <table><thead><tr>${headings.map(heading => `<th scope="col">${heading}</th>`).join('')}</tr></thead>
+    <tbody>${body.map(([name, ...cells]) => `<tr><th scope="row">${escape(name)}</th>${cells.map(cell => `<td>${escape(cell)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
   const age = row => row.age_days === null ? '—' : row.age_days.toLocaleString('en-US') + ' d';
   const metric = (label, value) => `<div><dt>${escape(label)}</dt><dd>${escape(value)}</dd></div>`;
   let sort = 'implied_value_usd';
@@ -36,7 +42,8 @@ function start(data) {
   for (const button of sortButtons) {
     button.dataset.label = button.textContent;
     button.addEventListener('click', () => {
-      direction = sort === button.dataset.sort ? -direction : -1;
+      direction = sort === button.dataset.sort ? -direction
+        : ['rank', 'name', 'category'].includes(button.dataset.sort) ? 1 : -1;
       sort = button.dataset.sort;
       renderRows();
     });
@@ -60,10 +67,14 @@ function start(data) {
       (!$('family').value || row.family === $('family').value) &&
       (!$('chain').value || row.chains.includes($('chain').value)) &&
       [row.name, row.slug, row.category, row.family, ...row.chains].join(' ').toLowerCase().includes(search));
+    const sortValue = row => sort === 'chain_count' ? row.chains.length : row[sort];
     filtered.sort((a, b) => {
-      if (a[sort] == null) return b[sort] == null ? a.rank - b.rank : 1;
-      if (b[sort] == null) return -1;
-      return direction * (a[sort] - b[sort]) || a.rank - b.rank;
+      const left = sortValue(a);
+      const right = sortValue(b);
+      if (left == null) return right == null ? a.rank - b.rank : 1;
+      if (right == null) return -1;
+      const order = typeof left === 'string' ? left.localeCompare(right) : left - right;
+      return direction * order || a.rank - b.rank;
     });
     for (const button of sortButtons) {
       const active = button.dataset.sort === sort;
@@ -74,118 +85,147 @@ function start(data) {
     $('result-count').textContent = `${filtered.length} of ${scope.length} protocols · Rank is overall`;
     $('no-results').hidden = filtered.length > 0;
     $('rankings').innerHTML = filtered.map(row => {
-      const { multiple, momentum, track, breadth } = row.factors;
       const chainList = row.chains.join(', ');
-      const chainLabel = row.chains.slice(0, 2).join(', ') + (row.chains.length > 2 ? ` +${row.chains.length - 2}` : '');
-      const mark = watchlist.has(row.slug) && !$('watch').checked
+      const chainLabel = row.chains[0] + (row.chains.length > 1 ? ` +${row.chains.length - 1}` : '');
+      const mark = watchlist.has(row.slug)
         ? '<span class="watch-mark" title="House watchlist" aria-label="On house watchlist">◆</span>' : '';
+      const tags = row.signals.filter(signal => signal !== 'Watchlist');
       return `<tr>
         <td class="rank">${row.rank}</td>
-        <th scope="row"><a class="protocol" href="${link(row)}">${escape(row.name)}</a>${mark}</th>
+        <th scope="row"><a class="protocol" href="${link(row)}">${escape(row.name)}</a>${mark}<span class="tags">${tags.map(tag => `<span class="tag">${escape(tag)}</span>`).join('')}</span></th>
         <td>${escape(row.category ?? 'Unclassified')}</td>
-        <td title="${escape(chainList)}">${escape(chainLabel || '—')}</td>
+        <td title="${escape(chainList)}">${row.chains.length ? escape(chainLabel) : '—'}</td>
         <td class="numeric" title="${money.format(row.tvl_usd)}">${compact.format(row.tvl_usd)}</td>
         <td class="numeric ${row.change_7d > 0 ? 'value' : ''}">${percent(row.change_7d)}</td>
         <td class="numeric" title="${escape(row.listed_at ?? 'Tracking date unavailable')}">${age(row)}</td>
         <td class="numeric value" title="${money.format(row.implied_value_usd)}">${compact.format(row.implied_value_usd)}</td>
-        <td class="factors"><a href="${link(row)}#value" aria-label="Value breakdown for ${escape(row.name)}" title="${escape(row.family)} · ${[multiple, momentum, track, breadth].join(' × ')}">${[multiple, momentum, track, breadth].map(x => x.toFixed(3)).join(' × ')}</a></td>
+        <td class="numeric">${factor(row.value_tvl)}</td>
+        <td class="factors"><a href="${link(row)}#value" aria-label="Value breakdown for ${escape(row.name)}" title="${escape(row.family)} · ${product(row)}">${product(row)}</a></td>
       </tr>`;
     }).join('');
   }
 
   function renderBoard(watch) {
     $('watch').checked = watch;
-    $('scope').textContent = watch ? 'House watchlist' : 'Sealed snapshot';
     $('board-title').textContent = watch ? 'Watchlist rankings' : 'Token launch radar';
-    $('board-description').textContent = watch
-      ? `The house shortlist starts at ${compact.format(data.floor_usd)} in TVL. Compare the ${watched.length} selected protocols using the same model as the full board.`
-      : 'Launch candidates ranked by implied fully diluted value after screening snapshot records with no token identifiers.';
     const cohort = watch ? watched : rows;
-    $('summary').innerHTML = watch
-      ? metric('Watchlist protocols', watched.length) + metric('TVL floor', compact.format(data.floor_usd)) + metric('Highest implied FDV', compact.format(cohort[0].implied_value_usd))
-      : metric('Ranked protocols', rows.length) + metric('On the watchlist', watched.length) + metric('Set aside', setAside.length);
-    const max = cohort[0].implied_value_usd;
-    $('leaders').innerHTML = cohort.slice(0, 3).map(row => `<a class="leader" href="${link(row)}">
-      <span class="leader-label"><span>#${row.rank}</span><b>${escape(row.name)}</b><strong>${compact.format(row.implied_value_usd)}</strong></span>
-      <span class="bar" aria-hidden="true"><i style="width:${100 * row.implied_value_usd / max}%"></i></span></a>`).join('');
+    $('summary').innerHTML = metric('Ranked', rows.length) +
+      metric('Watchlist covered', `${watched.length}/${watchlist.size}`) +
+      metric('Set aside', setAside.length) + metric('Live separated', live.length) +
+      metric('Snapshot', data.as_of.slice(0, 10));
+    const max = cohort[0]?.implied_value_usd ?? 1;
+    $('bar-scale').textContent = `$0 to ${compact.format(max)} · ${watch ? 'Watchlist' : 'All ranked'}`;
+    $('leaders').innerHTML = cohort.slice(0, 10).map(row => `<li><a class="leader" href="${link(row)}" title="${escape(row.name)} · ${dollars(row.implied_value_usd)}">
+      <span class="leader-label"><b>${escape(row.name)}</b><strong>${compact.format(row.implied_value_usd)}</strong></span>
+      <span class="bar" aria-hidden="true"><i style="width:${100 * row.implied_value_usd / max}%"></i></span></a></li>`).join('');
+    $('movers').innerHTML = cohort.filter(row => row.change_7d > 0)
+      .sort((a, b) => b.change_7d - a.change_7d).slice(0, 5)
+      .map(row => `<li><a class="leader-label" href="${link(row)}"><b>${escape(row.name)}</b><strong>${percent(row.change_7d)}</strong></a></li>`).join('')
+      || '<li class="muted">No positive 7d changes.</li>';
     renderRows();
   }
 
   function renderDetail(row, back) {
-    const factorLabels = ['Family multiple', '7d momentum', 'Track record', 'Chain breadth'];
-    const factors = Object.values(row.factors);
-    const raw = factors.reduce((value, factor) => value * factor, row.tvl_usd);
+    const { bear, base, bull } = row.scenarios;
+    const { farm } = row;
     return `<a class="back" href="${back}">← Back to rankings</a>
       <div class="detail-head">
-        <div><p class="eyebrow">Overall rank #${row.rank} · ${watchlist.has(row.slug) ? 'House watchlist' : 'Full board'}</p>
-        <h1>${escape(row.name)}</h1><p class="lede">${escape(row.category ?? 'Unclassified')} · ${escape(row.chains.join(', ') || 'Chain unreported')}</p></div>
-        <div class="headline-value"><span>Implied FDV</span><strong>${money.format(row.implied_value_usd)}</strong></div>
+        <div><p class="eyebrow">Overall rank #${row.rank} · ${row.percentile.toFixed(1)}th percentile</p>
+        <h1>${escape(row.name)}</h1><p class="lede">${escape(row.category ?? 'Unclassified')} · ${escape(row.chains.join(', ') || 'Chain unreported')}</p>
+        <p class="tags">${row.signals.map(signal => `<span class="tag">${escape(signal)}</span>`).join('')}</p></div>
+        <div class="headline-value"><span>Implied FDV</span><strong>${dollars(base)}</strong></div>
       </div>
       <dl class="stats card">
-        ${metric('Snapshot TVL', money.format(row.tvl_usd))}
+        ${metric('Snapshot TVL', dollars(row.tvl_usd))}
         ${metric('7d TVL change', percent(row.change_7d))}
         ${metric('Days tracked', age(row))}
         ${metric('First tracked', row.listed_at ?? 'Unreported')}
         ${metric('Chains', row.chains.length)}
+        ${metric('Implied FDV/TVL', factor(row.value_tvl))}
       </dl>
       <div class="detail-grid">
-        <section class="card detail-card" id="value" tabindex="-1">
-          <h2>How the value adds up</h2>
-          <p class="muted">TVL × family multiple × momentum × track record × chain breadth</p>
-          <dl class="factor-list">${metric('Starting TVL', money.format(row.tvl_usd))}
-            ${factorLabels.map((label, i) => metric(label + (i === 0 ? ' · ' + row.family : ''), '×' + factors[i])).join('')}
-            ${metric('Before rounding', '$' + raw.toLocaleString('en-US', { maximumFractionDigits: 6 }))}
-            ${metric('Implied FDV', money.format(row.implied_value_usd))}
-          </dl>
-          <a class="text-link" href="#/method">Read the model and family multiples →</a>
-        </section>
+        <div class="detail-column">
+          <section class="card detail-card" id="value" tabindex="-1">
+            <h2>Value breakdown</h2>
+            <p class="muted">TVL × ${escape(row.family)} multiple × momentum × track record × chain breadth</p>
+            <p class="formula">${dollars(row.tvl_usd)} × ${product(row)} ≈ ${dollars(base)}</p>
+            <p class="muted">Factors shown to three decimals. The calculation uses full precision.</p>
+            ${table('Value scenarios', ['Scenario', 'Multiple scale', 'Implied FDV'], [
+              ['Bear', '×0.500', dollars(bear)], ['Base', '×1.000', dollars(base)], ['Bull', '×1.800', dollars(bull)],
+            ])}
+          </section>
+          <section class="card detail-card">
+            <h2>Live comparables</h2>
+            <p class="muted">Up to three same-family peers by circulating market cap, with market cap / TVL from 0.030× to 1.500×.</p>
+            ${table('Same-family peers', ['Protocol', 'Market cap', 'Value / TVL'], [
+              [row.name + ' (implied FDV)', '—', factor(row.value_tvl)],
+              ...row.peers.map(peer => [peer.name, dollars(peer.mcap_usd), factor(peer.ratio)]),
+            ])}
+            ${row.peers.length ? '' : '<p class="muted">No same-family peers meet the display criteria.</p>'}
+          </section>
+        </div>
         <section class="card detail-card">
-          <h2>Farm plan</h2><p class="muted">${escape(row.family)} playbook · Pilot budgets per step</p>
-          <ol class="steps">${row.farm_steps.map(step => `<li>${escape(step)}</li>`).join('')}</ol>
+          <h2>Farm plan · ${escape(row.family)}</h2>
+          <dl class="stats">
+            ${metric('Capital cap', dollars(farm.capital))}
+            ${metric('Fee caps combined', dollars(farm.fees))}
+            ${metric('Hands-on time', farm.minutes + ' min')}
+          </dl>
+          <p class="muted">Totals include one weekly check and exit. Settlement time, funding, slippage and price changes can affect realized costs.</p>
+          <ol class="steps">${farm.steps.map((step, index) => `<li>${index === farm.steps.length - 1 ? '<strong>Risk and exit. </strong>' : ''}${escape(step.action)}
+            <span class="step-cost">${dollars(step.fee)} fee cap · ${step.minutes} min</span></li>`).join('')}</ol>
         </section>
       </div>`;
   }
 
   function renderMethod() {
+    const global = Object.values(families)[0].globalMedian;
     return `<a class="back" href="#/">← Back to rankings</a>
       <h1>Value model</h1>
-      <p class="lede">Implied FDV estimates the fully diluted value of a hypothetical token using one sealed snapshot. Tracking age measures time since DefiLlama first recorded the protocol.</p>
-      <section class="card detail-card method-grid">
-        <h2>Which protocols qualify?</h2>
-        <p>The ranking starts with records missing both token identifiers. The house screens out bridges, specified staking products, centralized exchanges, and names that signal a wrapped or staked product, an exchange affiliation, or a versioned deployment. These records can represent an existing asset or venue, so a missing identifier alone is weak evidence of a distinct launch. Records with a CoinGecko ID or symbol appear under Live tokens.</p>
-        <details class="set-aside">
-          <summary>View ${setAside.length} set-aside records and their reasons</summary>
-          <div class="table-wrap" tabindex="0" role="region" aria-label="Set-aside records">
-            <table><thead><tr><th scope="col">Protocol</th><th scope="col">Screening reason</th></tr></thead>
-            <tbody>${setAside.map(row => `<tr><th scope="row">${escape(row.name)}</th><td>${escape(row.reasons.join(' · '))}</td></tr>`).join('')}</tbody></table>
-          </div>
-        </details>
-      </section>
-      <div class="detail-grid method-grid">
+      <p class="formula">Implied FDV = snapshot TVL × calibrated multiple × momentum × track record × chain breadth</p>
+      <div class="detail-grid">
         <section class="card detail-card">
-          <h2>From TVL to implied FDV</h2>
-          <ol class="steps">
-            <li>Multiply snapshot TVL by the category family’s FDV/TVL multiple.</li>
-            <li>Multiply by 1 + ${model.changeWeight} × (7d TVL change ÷ 100). Clip the percent change to ${model.changeMin}% through +${model.changeMax}% and use zero when missing.</li>
-            <li>Multiply by ${model.ageBase} + ${model.ageWeight} × ln(1 + min(days tracked, ${model.ageCap})) ÷ ln(1 + ${model.ageCap}). Use ×${model.unknownAgeFactor} if the date is missing.</li>
-            <li>Multiply by 1 + ${model.chainWeight} × min(${model.extraChainCap}, max(0, chain count − 1)).</li>
-            <li>Rank using full precision, breaking exact ties by slug. Round the displayed value to the nearest whole dollar with a minimum of $1.</li>
-          </ol>
+          <h2>Empirical family calibration</h2>
+          <p>Take circulating market cap divided by TVL from live records with both figures positive. Use the family median and global live median (${factor(global)}). Blend their natural logs with family weight n / (n + 8), exponentiate, then clamp to [0.050, 2.500].</p>
+          <p class="muted">An empty family uses the global median. An entirely empty calibration sample uses a neutral 1.000 prior.</p>
+          <p class="muted">Protocol details show up to three same-family peers by circulating market cap within the 0.030×–1.500× market cap / TVL band. Calibration uses the full positive sample.</p>
+          ${table('Family calibration', ['Family', 'Peer n', 'Peer median', 'Shrunk multiple'],
+            Object.entries(families).map(([family, spec]) => [family, spec.n, factor(spec.peerMedian), factor(spec.multiple)]))}
         </section>
-        <section class="card detail-card">
-          <h2>Family multiples</h2>
-          <p class="muted">These assumptions proxy fee-generating capacity per dollar of TVL. Turnover and recurring fees carry higher multiples. Custodial balances get a lower multiple because they give a weaker signal of fee-generating liquidity.</p>
-          <dl class="factor-list">${Object.entries(families).map(([family, spec]) =>
-            `<div><dt>${escape(family)}<small>${escape(spec.categories.join(', ') || 'All remaining categories')}</small></dt><dd>×${spec.multiple.toFixed(2)}</dd></div>`).join('')}</dl>
-        </section>
+        <div class="detail-column">
+          <section class="card detail-card">
+            <h2>Ranking factors</h2>
+            <ol class="steps">
+              <li>Momentum is 1 + ${factor(model.changeWeight)} × 7d change / 100. Clip change to [${model.changeMin}%, +${model.changeMax}%]. Missing change uses zero.</li>
+              <li>Track record is ${factor(model.ageBase)} + ${factor(model.ageWeight)} × ln(1 + min(days tracked, ${model.ageCap})) / ln(1 + ${model.ageCap}). Missing dates use ${factor(model.unknownAgeFactor)}.</li>
+              <li>Chain breadth is 1 + ${factor(model.chainWeight)} × min(${model.extraChainCap}, max(0, chain count − 1)).</li>
+              <li>Rank at full precision with slug breaking ties. Values round to whole dollars with a $1 minimum. Percentile runs from 0 for last to 100 for first.</li>
+            </ol>
+          </section>
+          <section class="card detail-card">
+            <h2>Coverage and limits</h2>
+            <p>Records with either a CoinGecko ID or symbol go to <a href="#/live">Live</a>. The remaining records pass the house screen for Bridge, Canonical Bridge, Liquid Staking, Liquid Restaking, Restaked BTC, CEX, wrapped or staking terms, exchange prefixes and version suffixes. See <a href="#/set-aside">Set aside</a> for the audit.</p>
+            <p>The ${compact.format(data.floor_usd)} TVL floor marks shortlist scale. Lower-TVL candidates still rank. Capital caps are $500 below $50M TVL, $2,000 from $50M to under $250M, and $10,000 from $250M.</p>
+            <p>Missing token identifiers can reflect incomplete coverage. Tracking age measures observed history. Circulating market cap is a proxy for hypothetical FDV and can diverge with token float. Scenario scales illustrate sensitivity to the peer multiple without estimating probabilities. Launches and rewards are uncertain.</p>
+          </section>
+        </div>
       </div>`;
+  }
+
+  function renderSetAside() {
+    return `<a class="back" href="#/">← Back to rankings</a>
+      <h1>Set-aside audit</h1>
+      <p class="lede">${setAside.length} screened records. One record can trigger multiple reasons.</p>
+      <dl class="stats card">${Object.entries(data.exclusionCounts).map(([reason, count]) => metric(reason, count)).join('')}</dl>
+      <section class="card">${table('Excluded protocols', ['Protocol', 'Category', 'Screening reasons'],
+        setAside.map(row => [row.name, row.category ?? 'Unclassified', row.reasons.join(' · ')]))}</section>`;
   }
 
   function renderLive() {
     return `<a class="back" href="#/">← Back to rankings</a>
       <h1>Live token records</h1>
       <p class="lede">${live.length} protocols with a CoinGecko ID or symbol in the snapshot, ordered by reported circulating market cap.</p>
-      <div class="card live-list">
+      <div class="card live-list table-scroll" tabindex="0" role="region" aria-label="Live protocols">
         <table><thead><tr><th scope="col">Protocol</th><th scope="col">Category</th><th scope="col" class="numeric">Market cap</th></tr></thead>
         <tbody>${live.map(row => `<tr><th scope="row">${escape(row.name)}</th><td>${escape(row.category ?? 'Unclassified')}</td><td class="numeric">${row.mcap_usd === null ? 'Unreported' : money.format(row.mcap_usd)}</td></tr>`).join('')}</tbody></table>
       </div>`;
@@ -198,7 +238,7 @@ function start(data) {
     const [routePath, query] = path.split('?');
     const isBoard = ['', '/', '/board'].includes(routePath);
     const watch = isBoard && new URLSearchParams(query).get('watch') === '1';
-    const view = isBoard ? (watch ? 'watch' : 'board') : routePath.slice(1);
+    const view = isBoard ? (watch ? 'watch' : 'board') : routePath === '/method' ? 'model' : routePath.slice(1);
     for (const nav of document.querySelectorAll('[data-nav]')) {
       if (nav.dataset.nav === view) nav.setAttribute('aria-current', 'page');
       else nav.removeAttribute('aria-current');
@@ -209,9 +249,15 @@ function start(data) {
     if (isBoard) {
       lastBoard = watch ? '#/board?watch=1' : '#/';
       renderBoard(watch);
-    } else if (routePath === '/method' || routePath === '/live') {
-      $('page').innerHTML = routePath === '/method' ? renderMethod() : renderLive();
-      title = routePath === '/method' ? 'Value model' : 'Live token records';
+    } else if (view === 'model' || view === 'live' || view === 'set-aside') {
+      const pages = {
+        model: ['Value model', renderMethod],
+        live: ['Live token records', renderLive],
+        'set-aside': ['Set-aside audit', renderSetAside],
+      };
+      const [pageTitle, render] = pages[view];
+      title = pageTitle;
+      $('page').innerHTML = render();
     } else {
       let row;
       if (routePath.startsWith('/p/')) {
